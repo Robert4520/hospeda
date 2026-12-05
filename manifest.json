@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "Hospeda — Gestión hotelera",
+  "short_name": "Hospeda",
+  "description": "Gestiona varios hoteles, habitaciones y reservas desde un solo lugar.",
+  "lang": "es-MX",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#123c35",
+  "categories": ["business", "travel"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
