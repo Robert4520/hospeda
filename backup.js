@@ -16,7 +16,7 @@ function backupSafeName(value) { return String(value || 'hospeda').normalize('NF
 function backupHotelPayload(user) {
   const hotels = backupRead('hospeda-data-v1', { hotels: [] }).hotels || [];
   if (user.role === 'admin') {
-    const accounts = backupRead('hospeda-users-v1', []).filter(account => account.role === 'hotel');
+    const accounts = backupRead('hospeda-users-v1', []).filter(account => account.role === 'hotel').map(({ passwordHash, ...account }) => account);
     return { format: BACKUP_FORMAT, version: BACKUP_VERSION, scope: 'admin', exportedAt: new Date().toISOString(), data: { hotels, hotelAccounts: accounts } };
   }
   const hotel = hotels.find(item => item.id === user.hotelId);
@@ -62,7 +62,7 @@ function backupValidateAdminData(payload, user) {
   const emails = new Set(backupRead('hospeda-users-v1', []).filter(account => account.role === 'admin').map(account => account.email.toLowerCase()));
   const accountIds = new Set(currentAdminIds(user));
   hotelAccounts.forEach(account => {
-    if (!account || account.role !== 'hotel' || !backupIsId(account.id) || !hotelIds.has(account.hotelId) || !backupIsText(account.email, 200) || !/^[a-f0-9]{64}$/i.test(account.passwordHash || '')) throw new Error('Hay una cuenta de hotel incompleta o inválida en el archivo.');
+    if (!account || account.role !== 'hotel' || !backupIsId(account.id) || !hotelIds.has(account.hotelId) || !backupIsText(account.email, 200) || (account.passwordHash && !/^[a-f0-9]{64}$/i.test(account.passwordHash))) throw new Error('Hay una cuenta de hotel incompleta o inválida en el archivo.');
     const email = account.email.trim().toLowerCase();
     if (emails.has(email) || accountIds.has(account.id)) throw new Error('El respaldo tiene un correo o identificador de cuenta duplicado.');
     emails.add(email); accountIds.add(account.id);
@@ -96,8 +96,8 @@ function backupRefreshCopy() {
   const user = window.hospedaUser, title = document.getElementById('backupScopeTitle'), description = document.getElementById('backupScopeDescription'), includes = document.getElementById('backupIncludes');
   if (!user) return;
   if (user.role === 'admin') {
-    title.textContent = 'Respaldo de Hospeda'; description.textContent = 'Guarda y restaura los hoteles registrados y sus accesos.';
-    includes.innerHTML = '<span>Hoteles</span><span>Cuentas de hotel</span><span>Datos de acceso</span>';
+    title.textContent = 'Respaldo de Hospeda'; description.textContent = 'Guarda los hoteles y la lista de cuentas. Las contraseñas se administran en Firebase.';
+    includes.innerHTML = '<span>Hoteles</span><span>Cuentas asociadas</span><span>Sin contraseñas</span>';
   } else {
     title.textContent = 'Respaldo de tu hotel'; description.textContent = 'Copia solo la información de este hotel. No incluye ni mezcla datos de otros alojamientos.';
     includes.innerHTML = '<span>Perfil e imágenes</span><span>Habitaciones</span><span>Reservas</span>';

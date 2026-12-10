@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function platformAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid));
+    }
+    function hotelOwner(hotelId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/hotels/$(hotelId))
+        && get(/databases/$(database)/documents/hotels/$(hotelId)).data.ownerUid == request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'hotel'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active != false;
+    }
+
+    match /subscriptionPlans/{planId} {
+      allow read: if signedIn();
+      allow create, update, delete: if platformAdmin();
+    }
+
+    match /platformSettings/{settingId} {
+      allow read: if signedIn() && settingId == 'manualPayments';
+      allow create, update, delete: if platformAdmin() && settingId == 'manualPayments';
+    }
+
+    match /platformNotifications/{notificationId} {
+      allow read: if platformAdmin();
+      allow create: if signedIn()
+        && request.resource.data.type == 'hotel_registered'
+        && request.resource.data.hotelId is string
+        && !exists(/databases/$(database)/documents/hotels/$(request.resource.data.hotelId))
+        && getAfter(/databases/$(database)/documents/hotels/$(request.resource.data.hotelId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'hotel'
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.active != false
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerEmail == request.auth.token.email
+        && request.resource.data.hotelName is string
+        && request.resource.data.readBy is list
+        && request.resource.data.readBy.size() == 0
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['type', 'hotelId', 'hotelName', 'city', 'country', 'ownerUid', 'ownerEmail', 'readBy', 'createdAt']);
+      allow update: if platformAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+        && request.auth.uid in request.resource.data.readBy;
+      allow delete: if platformAdmin();
+    }
+
+    match /platformAdmins/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || platformAdmin());
+      allow create, update, delete: if platformAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || platformAdmin());
+      allow create: if platformAdmin() || (signedIn() && request.auth.uid == uid
+        && request.resource.data.role == 'hotel'
+        && request.resource.data.hotelId is string
+        && request.resource.data.active == true);
+      allow update: if platformAdmin()
+        || (signedIn() && request.auth.uid == uid
+          && resource.data.role == 'hotel'
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.hotelId == resource.data.hotelId
+          && request.resource.data.active == resource.data.active);
+      allow delete: if platformAdmin();
+
+      match /devices/{deviceId} {
+        allow read, write: if signedIn() && request.auth.uid == uid
+          && (platformAdmin() || (get(/databases/$(database)/documents/users/$(uid)).data.role == 'hotel'
+            && get(/databases/$(database)/documents/users/$(uid)).data.active != false));
+      }
+      match /notifications/{notificationId} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if platformAdmin() || (signedIn() && request.auth.uid == uid
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'hotel'
+          && get(/databases/$(database)/documents/users/$(uid)).data.active != false
+          && request.resource.data.title is string
+          && request.resource.data.body is string
+          && request.resource.data.read == false
+          && request.resource.data.keys().hasOnly(['type', 'title', 'body', 'url', 'hotelId', 'read', 'createdAt']));
+        allow delete: if platformAdmin();
+        allow update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+      }
+    }
+
+    match /hotels/{hotelId} {
+      allow read: if platformAdmin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if platformAdmin() || (signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'hotel'
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.active != false);
+      allow update: if platformAdmin()
+        || (hotelOwner(hotelId) && request.resource.data.ownerUid == resource.data.ownerUid)
+        || (signedIn() && resource.data.ownerUid == null
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.hotelId == hotelId
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'hotel'
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if platformAdmin();
+
+      match /billing/{billingId} {
+        allow read: if billingId == 'current' && (platformAdmin() || hotelOwner(hotelId));
+        allow write: if false;
+      }
+      match /paymentRequests/{requestId} {
+        allow read: if platformAdmin() || hotelOwner(hotelId);
+        allow create: if hotelOwner(hotelId)
+          && request.resource.data.hotelId == hotelId
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.amount is number
+          && request.resource.data.amount > 0
+          && request.resource.data.planId is string
+          && get(/databases/$(database)/documents/subscriptionPlans/$(request.resource.data.planId)).data.active == true
+          && request.resource.data.planName == get(/databases/$(database)/documents/subscriptionPlans/$(request.resource.data.planId)).data.name
+          && request.resource.data.amount == get(/databases/$(database)/documents/subscriptionPlans/$(request.resource.data.planId)).data.amount
+          && request.resource.data.hotelName == get(/databases/$(database)/documents/hotels/$(hotelId)).data.name
+          && request.resource.data.keys().hasOnly(['hotelId', 'hotelName', 'userId', 'email', 'planId', 'planName', 'amount', 'status', 'createdAt']);
+        allow update: if platformAdmin()
+          && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedBy', 'reviewedAt', 'periodEndsAt'])
+          && request.resource.data.status in ['approved', 'rejected'];
+        allow delete: if platformAdmin();
+      }
+      match /rooms/{roomId} {
+        allow read, write: if hotelOwner(hotelId);
+      }
+      match /bookings/{bookingId} {
+        allow read: if hotelOwner(hotelId);
+        allow create, update: if hotelOwner(hotelId) && request.resource.data.hotelId == hotelId;
+        allow delete: if hotelOwner(hotelId);
+      }
+    }
+  }
+}
